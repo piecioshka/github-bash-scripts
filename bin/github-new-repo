@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Usage:
+#   github-new-repo                              # private repo from the current directory, named after it
+#   github-new-repo -v public                    # public repo
+#   github-new-repo my-name                      # custom name, passed on to gh repo create
+#   github-new-repo -- --description "Some text" # any other gh repo create flags go after --
+#   DRY_RUN=1 github-new-repo                    # show what would be done
+#   github-new-repo --dry-run                    # same as DRY_RUN=1
+#   github-new-repo --version                    # show version
+#   github-new-repo --help                       # show help
+#
+# Creates a GitHub repository from the git repo in the current directory
+# (gh repo create --source . --push) and applies the same settings to it every
+# time, since GitHub has no account-wide defaults for them:
+#   - Wiki and Projects tabs off
+#   - squash merge only (merge commits and rebase merging off)
+#   - "Automatically delete head branches" on
+# Then reads the settings back and fails when any of them did not stick.
+#
+# Visibility defaults to private; a public repo needs an explicit -v public.
+#
+# Exit codes: 0 = created and configured, 1 = creation, configuration or the
+# check failed.
+#
+# Requires: gh CLI (authenticated), git.
+
+set -u
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../shared/__shared.sh
+source "$script_dir/../shared/__shared.sh"
+
+normalize_dry_run
+
+VISIBILITY="private"
+create_args=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -v|--visibility)
+            require_value --visibility "${2:-}" "a value"
+            VISIBILITY="$2"; shift 2 ;;
+        --dry-run)
+            DRY_RUN=1; shift ;;
+        -V|--version)
+            show_version ;;
+        -h|--help)
+            show_usage; exit 0 ;;
+        --)
+            shift; create_args+=("$@"); break ;;
+        -*)
+            echo "Unknown flag: $1 (use -v public|private, --dry-run, -- <gh repo create flags> or --help)" >&2; exit 1 ;;
+        *)
+            create_args+=("$1"); shift ;;
+    esac
+done
+
+case "$VISIBILITY" in
+    public|private) ;;
+    *) echo "ERROR: --visibility must be public or private, got: $VISIBILITY" >&2; exit 1 ;;
+esac
+
+require_cmd gh "brew install gh"
+
+create_cmd=(gh repo create "--$VISIBILITY" --source . --push "${create_args[@]}")
+settings=(
+    --enable-wiki=false
+    --enable-projects=false
+    --enable-merge-commit=false
+    --enable-rebase-merge=false
+    --enable-squash-merge
+    --delete-branch-on-merge
+)
+# The values the settings above must read back as, in the order of the jq query below.
+expected="false false false false true true"
+query='"\(.hasWikiEnabled) \(.hasProjectsEnabled) \(.mergeCommitAllowed) \(.rebaseMergeAllowed) \(.squashMergeAllowed) \(.deleteBranchOnMerge)"'
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "DRY RUN: ${create_cmd[*]}"
+    echo "DRY RUN: gh repo edit <new repo> ${settings[*]}"
+    exit 0
+fi
+
+"${create_cmd[@]}" || { echo "ERROR: gh repo create failed" >&2; exit 1; }
+
+slug="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || {
+    echo "ERROR: cannot read the new repo from the current directory" >&2; exit 1;
+}
+
+gh repo edit "$slug" "${settings[@]}" || { echo "ERROR: gh repo edit $slug failed" >&2; exit 1; }
+
+actual="$(gh repo view "$slug" \
+    --json hasWikiEnabled,hasProjectsEnabled,mergeCommitAllowed,rebaseMergeAllowed,squashMergeAllowed,deleteBranchOnMerge \
+    --jq "$query")" || { echo "ERROR: cannot read the settings of $slug" >&2; exit 1; }
+
+if [[ "$actual" != "$expected" ]]; then
+    echo "ERROR: $slug settings did not stick" >&2
+    echo "  wiki projects merge-commit rebase squash delete-branch" >&2
+    echo "  expected: $expected" >&2
+    echo "  actual:   $actual" >&2
+    exit 1
+fi
+
+echo "OK: $slug ($VISIBILITY): no wiki and projects, squash merge only, head branches deleted after merge"

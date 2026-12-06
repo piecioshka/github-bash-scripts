@@ -12,6 +12,7 @@
 
 - 🔎 Nine `find` scripts to audit repositories in bulk: GitHub Pages, homepages (with HTTP status checks), wikis, Projects, branches, LICENSE files, README-only placeholders, missing descriptions and free-text metadata search
 - 🧹 Write scripts to clean up in bulk: enable Pages, delete leftover `gh-pages` branches, clear homepages, disable empty wikis and unused Projects, enable automatic deletion of merged branches
+- 🆕 New repos with the same settings every time: `github-new-repo` creates the repo from the current directory, turns off Wiki and Projects, allows squash merge only, deletes head branches after merge and checks that every setting stuck
 - 🕵️ Secret scanning of the full git history of each repo (`gitleaks` + a grep pattern), with partially redacted reports saved to an owner-only directory
 - 🛡️ Safety first: `--dry-run`/`DRY_RUN=1` previews, narrow matching by default with explicit `--force` for anything broader, and hard guards around destructive actions
 - ⛓️ Chainable by design: plain URL lists on stdout and in `-o` files feed straight into the next script
@@ -220,6 +221,13 @@ github-enable-delete-branch-on-merge -f repos.txt
 cat repos.txt | github-enable-delete-branch-on-merge
 github-enable-delete-branch-on-merge owner/repo another/repo     # positional slugs
 THROTTLE=0 github-enable-delete-branch-on-merge owner/repo       # no pause between writes
+
+# Create a repo from the current directory with fixed settings: no Wiki and
+# Projects, squash merge only, head branches deleted after merge
+github-new-repo --dry-run
+github-new-repo                              # private, named after the directory
+github-new-repo -v public
+github-new-repo my-name -- --description "Some text"   # extra gh repo create flags after --
 ```
 
 ### Chained workflows
@@ -277,6 +285,7 @@ Run any script with `--help` to see its full usage, or `--version` to print the 
 
 ### Exit codes
 
+- `github-new-repo`: `0` = created and configured, `1` = creation, configuration or the settings check failed
 - write scripts (`github-clear-homepage`, `github-enable-pages`, `github-delete-pages-branch`, `github-disable-wiki`, `github-disable-projects-feature`, `github-enable-delete-branch-on-merge`): `0` = no failures, `1` = at least one repo ended in a `FAIL` row
 - `github-find-repos-with-homepage`: `0` = all checked homepages OK (or `-n`), `1` = at least one `BROKEN`
 - `github-scan-secrets`: `0` = clean, `1` = at least one scan failed (e.g. clone error), `2` = scans succeeded but findings were reported
