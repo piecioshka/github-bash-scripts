@@ -12,7 +12,7 @@
 
 - 🔎 Nine `find` scripts to audit repositories in bulk: GitHub Pages, homepages (with HTTP status checks), wikis, Projects, branches, LICENSE files, README-only placeholders, missing descriptions and free-text metadata search
 - 🧹 Write scripts to clean up in bulk: enable Pages, delete leftover `gh-pages` branches, clear homepages, disable empty wikis and unused Projects, enable automatic deletion of merged branches
-- 🆕 New repos with the same settings every time: `github-new-repo` creates the repo from the current directory, turns off Wiki and Projects, allows squash merge only, deletes head branches after merge and checks that every setting stuck
+- 🆕 New repos with the same settings every time: `github-new-repo` creates the repo from the current directory, turns off Wiki and Projects, allows squash merge only, deletes head branches after merge, adds topics from `-t a,b,c`, checks that every setting stuck and links the setting for hiding Packages from the repo home page (no API for it)
 - 🕵️ Secret scanning of the full git history of each repo (`gitleaks` + a grep pattern), with partially redacted reports saved to an owner-only directory
 - 🛡️ Safety first: `--dry-run`/`DRY_RUN=1` previews, narrow matching by default with explicit `--force` for anything broader, and hard guards around destructive actions
 - ⛓️ Chainable by design: plain URL lists on stdout and in `-o` files feed straight into the next script
@@ -227,6 +227,7 @@ THROTTLE=0 github-enable-delete-branch-on-merge owner/repo       # no pause betw
 github-new-repo --dry-run
 github-new-repo                              # private, named after the directory
 github-new-repo -v public
+github-new-repo -t bash,cli,github             # repository topics
 github-new-repo my-name -- --description "Some text"   # extra gh repo create flags after --
 ```
 

@@ -3,6 +3,7 @@
 #   github-new-repo                              # private repo from the current directory, named after it
 #   github-new-repo -v public                    # public repo
 #   github-new-repo my-name                      # custom name, passed on to gh repo create
+#   github-new-repo -t bash,cli,github          # repository topics (comma-separated)
 #   github-new-repo -- --description "Some text" # any other gh repo create flags go after --
 #   DRY_RUN=1 github-new-repo                    # show what would be done
 #   github-new-repo --dry-run                    # same as DRY_RUN=1
@@ -15,7 +16,16 @@
 #   - Wiki and Projects tabs off
 #   - squash merge only (merge commits and rebase merging off)
 #   - "Automatically delete head branches" on
+#   - the topics given with -t/--topics
 # Then reads the settings back and fails when any of them did not stick.
+#
+# Topics are lowercase letters, digits and hyphens, up to 50 characters each
+# and at most 20 per repo. Without -t the repo is created with no topics and a
+# warning says so.
+#
+# The "Packages" entry on the repo home page (Settings > General, "Include in
+# the home page") is not exposed by gh, REST or GraphQL, so the script prints
+# the settings URL to untick it by hand.
 #
 # Visibility defaults to private; a public repo needs an explicit -v public.
 #
@@ -34,6 +44,7 @@ source "$script_dir/../shared/__shared.sh"
 normalize_dry_run
 
 VISIBILITY="private"
+TOPICS=""
 create_args=()
 
 while [[ $# -gt 0 ]]; do
@@ -41,6 +52,9 @@ while [[ $# -gt 0 ]]; do
         -v|--visibility)
             require_value --visibility "${2:-}" "a value"
             VISIBILITY="$2"; shift 2 ;;
+        -t|--topics)
+            require_value --topics "${2:-}" "a comma-separated list"
+            TOPICS="$2"; shift 2 ;;
         --dry-run)
             DRY_RUN=1; shift ;;
         -V|--version)
@@ -50,7 +64,7 @@ while [[ $# -gt 0 ]]; do
         --)
             shift; create_args+=("$@"); break ;;
         -*)
-            echo "Unknown flag: $1 (use -v public|private, --dry-run, -- <gh repo create flags> or --help)" >&2; exit 1 ;;
+            echo "Unknown flag: $1 (use -v public|private, -t <topics>, --dry-run, -- <gh repo create flags> or --help)" >&2; exit 1 ;;
         *)
             create_args+=("$1"); shift ;;
     esac
@@ -60,6 +74,19 @@ case "$VISIBILITY" in
     public|private) ;;
     *) echo "ERROR: --visibility must be public or private, got: $VISIBILITY" >&2; exit 1 ;;
 esac
+
+topics=()
+if [[ -n "$TOPICS" ]]; then
+    IFS=',' read -r -a topics <<< "$TOPICS"
+    for topic in "${topics[@]}"; do
+        if [[ ! "$topic" =~ ^[a-z0-9][a-z0-9-]{0,49}$ ]]; then
+            echo "ERROR: invalid topic '$topic' (lowercase letters, digits and hyphens, up to 50 characters)" >&2; exit 1
+        fi
+    done
+    if [[ "${#topics[@]}" -gt 20 ]]; then
+        echo "ERROR: at most 20 topics, got ${#topics[@]}" >&2; exit 1
+    fi
+fi
 
 require_cmd gh "brew install gh"
 
@@ -72,6 +99,9 @@ settings=(
     --enable-squash-merge
     --delete-branch-on-merge
 )
+if [[ "${#topics[@]}" -gt 0 ]]; then
+    settings+=("--add-topic" "$TOPICS")
+fi
 # The values the settings above must read back as, in the order of the jq query below.
 expected="false false false false true true"
 query='"\(.hasWikiEnabled) \(.hasProjectsEnabled) \(.mergeCommitAllowed) \(.rebaseMergeAllowed) \(.squashMergeAllowed) \(.deleteBranchOnMerge)"'
@@ -79,6 +109,7 @@ query='"\(.hasWikiEnabled) \(.hasProjectsEnabled) \(.mergeCommitAllowed) \(.reba
 if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "DRY RUN: ${create_cmd[*]}"
     echo "DRY RUN: gh repo edit <new repo> ${settings[*]}"
+    [[ "${#topics[@]}" -eq 0 ]] && echo "WARN: no topics given (-t a,b,c)" >&2
     exit 0
 fi
 
@@ -102,4 +133,21 @@ if [[ "$actual" != "$expected" ]]; then
     exit 1
 fi
 
-echo "OK: $slug ($VISIBILITY): no wiki and projects, squash merge only, head branches deleted after merge"
+if [[ "${#topics[@]}" -gt 0 ]]; then
+    expected_topics="$(printf '%s\n' "${topics[@]}" | sort -u | paste -sd, -)"
+    actual_topics="$(gh repo view "$slug" --json repositoryTopics \
+        --jq '[.repositoryTopics[]?.name] | sort | join(",")')" || {
+        echo "ERROR: cannot read the topics of $slug" >&2; exit 1;
+    }
+    if [[ "$actual_topics" != "$expected_topics" ]]; then
+        echo "ERROR: $slug topics did not stick" >&2
+        echo "  expected: $expected_topics" >&2
+        echo "  actual:   $actual_topics" >&2
+        exit 1
+    fi
+else
+    echo "WARN: $slug has no topics, add them with: gh repo edit $slug --add-topic a,b,c" >&2
+fi
+
+echo "OK: $slug ($VISIBILITY): no wiki and projects, squash merge only, head branches deleted after merge, topics: ${TOPICS:-none}"
+echo "TODO: untick \"Packages\" under \"Include in the home page\" (no API for it): https://github.com/$slug/settings"
